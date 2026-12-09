@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -15,6 +16,8 @@ import CampoTexto from '../components/CampoTexto';
 import CardInfo from '../components/CardInfo';
 import { CORES } from '../components/cores';
 import { ALL_ANIMALS, BIOMES } from '../data/biomas';
+import { useAuth } from '../hooks/useAuth';
+import { observarDiario, salvarRegistroDiario } from '../services/firestoreService';
 
 const FORMULARIO_INICIAL = {
   name: '',
@@ -29,11 +32,43 @@ const FORMULARIO_INICIAL = {
   conservationTips: false,
 };
 
-// Tela do diário com 4 entradas de texto, 2 pickers, 2 sliders, 2 switches e 2 botões
+// Formata timestamp do Firestore para exibição legível
+function formatarData(criadoEm) {
+  if (!criadoEm?.toDate) return 'Agora mesmo';
+  return criadoEm.toDate().toLocaleString('pt-BR');
+}
+
+// Tela do diário com 4 inputs, 2 pickers, 2 sliders, 2 switches, 2 botões e histórico no Firestore
 export default function DiarioScreen() {
+  const { usuario } = useAuth();
   const [form, setForm] = useState(FORMULARIO_INICIAL);
   const [formError, setFormError] = useState('');
-  const [submittedRecord, setSubmittedRecord] = useState(null);
+  const [salvando, setSalvando] = useState(false);
+  const [mensagemSucesso, setMensagemSucesso] = useState('');
+  const [historico, setHistorico] = useState([]);
+  const [carregandoHistorico, setCarregandoHistorico] = useState(true);
+
+  useEffect(() => {
+    if (!usuario?.uid) {
+      setHistorico([]);
+      setCarregandoHistorico(false);
+      return undefined;
+    }
+
+    setCarregandoHistorico(true);
+    const unsubscribe = observarDiario(
+      usuario.uid,
+      (registros) => {
+        setHistorico(registros);
+        setCarregandoHistorico(false);
+      },
+      () => {
+        setCarregandoHistorico(false);
+      },
+    );
+
+    return unsubscribe;
+  }, [usuario?.uid]);
 
   const updateForm = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -43,36 +78,38 @@ export default function DiarioScreen() {
   const clearForm = () => {
     setForm({ ...FORMULARIO_INICIAL });
     setFormError('');
-    setSubmittedRecord(null);
+    setMensagemSucesso('');
   };
 
-  const submitForm = () => {
+  const submitForm = async () => {
     if (!form.name.trim()) {
       setFormError('Informe seu nome para enviar o registro.');
-      setSubmittedRecord(null);
+      setMensagemSucesso('');
       return;
     }
+
     setFormError('');
-    setSubmittedRecord({ ...form, name: form.name.trim() });
+    setMensagemSucesso('');
+    setSalvando(true);
+    try {
+      await salvarRegistroDiario(usuario.uid, {
+        ...form,
+        name: form.name.trim(),
+        email: form.email.trim(),
+        city: form.city.trim(),
+        observation: form.observation.trim(),
+      });
+      setMensagemSucesso('Registro salvo no seu diário.');
+      setForm({ ...FORMULARIO_INICIAL });
+    } catch {
+      setFormError('Não foi possível salvar o registro. Tente novamente.');
+    } finally {
+      setSalvando(false);
+    }
   };
 
-  const favoriteBiome = BIOMES.find((biome) => biome.id === form.favoriteBiome)?.name ?? '';
-  const favoriteAnimal = ALL_ANIMALS.find((animal) => animal.id === form.favoriteAnimal)?.name ?? '';
-
-  const itensResumo = submittedRecord
-    ? [
-        { label: 'Nome', value: submittedRecord.name || '—' },
-        { label: 'E-mail', value: submittedRecord.email || '—' },
-        { label: 'Cidade', value: submittedRecord.city || '—' },
-        { label: 'Observação', value: submittedRecord.observation || '—' },
-        { label: 'Bioma favorito', value: favoriteBiome },
-        { label: 'Animal favorito', value: favoriteAnimal },
-        { label: 'Animais avistados', value: String(submittedRecord.sightings) },
-        { label: 'Nota do passeio', value: submittedRecord.rating.toFixed(1) },
-        { label: 'Já visitou', value: submittedRecord.visited ? 'Sim' : 'Não' },
-        { label: 'Quer dicas', value: submittedRecord.conservationTips ? 'Sim' : 'Não' },
-      ]
-    : [];
+  const nomeBioma = (id) => BIOMES.find((biome) => biome.id === id)?.name ?? id;
+  const nomeAnimal = (id) => ALL_ANIMALS.find((animal) => animal.id === id)?.name ?? id;
 
   return (
     <KeyboardAvoidingView
@@ -208,19 +245,61 @@ export default function DiarioScreen() {
             {formError}
           </Text>
         ) : null}
+        {mensagemSucesso ? <Text style={styles.successText}>{mensagemSucesso}</Text> : null}
 
         <View style={styles.actionRow}>
-          <TouchableOpacity accessibilityRole="button" onPress={submitForm} style={styles.primaryButton}>
-            <Text style={styles.primaryButtonText}>Enviar</Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            disabled={salvando}
+            onPress={submitForm}
+            style={styles.primaryButton}
+          >
+            {salvando ? (
+              <ActivityIndicator color={CORES.branco} />
+            ) : (
+              <Text style={styles.primaryButtonText}>Enviar</Text>
+            )}
           </TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" onPress={clearForm} style={styles.secondaryButton}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            disabled={salvando}
+            onPress={clearForm}
+            style={styles.secondaryButton}
+          >
             <Text style={styles.secondaryButtonText}>Limpar</Text>
           </TouchableOpacity>
         </View>
 
-        {submittedRecord ? (
-          <CardInfo items={itensResumo} style={styles.summaryCard} title="Resumo do registro" />
-        ) : null}
+        <Text style={styles.historyTitle}>Histórico de registros</Text>
+
+        {carregandoHistorico ? (
+          <View style={styles.loadingBox}>
+            <ActivityIndicator color={CORES.verde} size="large" />
+          </View>
+        ) : historico.length === 0 ? (
+          <Text style={styles.emptyText}>Nenhum registro enviado ainda.</Text>
+        ) : (
+          historico.map((registro) => (
+            <CardInfo
+              items={[
+                { label: 'Data', value: formatarData(registro.criadoEm) },
+                { label: 'Nome', value: registro.name || '—' },
+                { label: 'E-mail', value: registro.email || '—' },
+                { label: 'Cidade', value: registro.city || '—' },
+                { label: 'Observação', value: registro.observation || '—' },
+                { label: 'Bioma favorito', value: nomeBioma(registro.favoriteBiome) },
+                { label: 'Animal favorito', value: nomeAnimal(registro.favoriteAnimal) },
+                { label: 'Animais avistados', value: String(registro.sightings ?? 0) },
+                { label: 'Nota do passeio', value: Number(registro.rating ?? 0).toFixed(1) },
+                { label: 'Já visitou', value: registro.visited ? 'Sim' : 'Não' },
+                { label: 'Quer dicas', value: registro.conservationTips ? 'Sim' : 'Não' },
+              ]}
+              key={registro.id}
+              style={styles.summaryCard}
+              title={registro.name || 'Registro'}
+            />
+          ))
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -294,11 +373,17 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginVertical: 10,
   },
+  successText: {
+    color: CORES.verde,
+    fontSize: 13,
+    fontWeight: '600',
+    marginVertical: 10,
+  },
   actionRow: {
     flexDirection: 'row',
     gap: 10,
     marginTop: 16,
-    marginBottom: 8,
+    marginBottom: 20,
   },
   primaryButton: {
     flex: 1,
@@ -328,7 +413,23 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
   },
+  historyTitle: {
+    color: CORES.texto,
+    fontSize: 19,
+    fontWeight: '800',
+    marginBottom: 12,
+  },
+  loadingBox: {
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+  emptyText: {
+    color: CORES.textoSecundario,
+    fontSize: 14,
+    textAlign: 'center',
+    paddingVertical: 12,
+  },
   summaryCard: {
-    marginTop: 16,
+    marginBottom: 14,
   },
 });

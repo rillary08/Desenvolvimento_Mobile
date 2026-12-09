@@ -1,8 +1,8 @@
 # Fauna dos Biomas Brasileiros
 
 **Tema:** Fauna dos Biomas Brasileiros  
-**Autor:** [SEU NOME]  
-**Disciplina:** Desenvolvimento Mobile — **Professor(a):** [PROFESSOR]
+**Autor:** Rillary Lorranne de Souza Portilho  
+**Disciplina:** Desenvolvimento Mobile 
 
 ## Descrição
 
